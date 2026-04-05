@@ -1,0 +1,222 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "develop"]
+  pull_request:
+    branches: ["main", "develop"]
+
+jobs:
+  # 1. Build Clang
+  build:
+    name: Build (Clang)
+    runs-on: self-hosted
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang \
+            cmake \
+            ninja-build \
+            libgtest-dev \
+            libgmock-dev
+
+      - name: Configure (CMake + Clang)
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          cmake -B build \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DENABLE_GPU=ON \
+            -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-dir
+          path: |
+            build/
+          retention-days: 1
+
+  # 2. Tests Clang (GoogleTest)
+  test:
+    name: Tests Clang (${{ matrix.suite }})
+    runs-on: self-hosted
+    needs: build
+
+    strategy:
+      fail-fast: false
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang \
+            cmake \
+            ninja-build \
+            libgtest-dev \
+            libgmock-dev
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: build-dir
+          path: build/
+
+      - name: Fix permissions
+        run: chmod -R u+x build/
+
+      - name: Run tests
+        run: |
+          ctest \
+            --test-dir build \
+            --output-on-failure \
+            --parallel \
+            -L
+
+  # 3. Build GCC          
+  build-gcc:
+    name: Build (GCC)
+    runs-on: self-hosted
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            g++ \
+            cmake \
+            ninja-build \
+            libgtest-dev \
+            libgmock-dev \
+            libomp-dev
+
+      - name: Configure (CMake + GCC)
+        env:
+          CC: gcc
+          CXX: g++
+        run: |
+          cmake -B build-gcc \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc \
+            -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DENABLE_GPU=ON \
+            -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc
+
+      - name: Build
+        run: cmake --build build-gcc --parallel
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-gcc-dir
+          path: build-gcc/
+          retention-days: 1
+
+  # 4. Tests GCC (GoogleTest)
+  test-gcc:
+    name: Tests GCC (${{ matrix.suite }})
+    runs-on: self-hosted
+    needs: build-gcc
+    strategy:
+      fail-fast: false
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+  
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            g++ \
+            cmake \
+            ninja-build \
+            libgtest-dev \
+            libgmock-dev
+  
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: build-gcc-dir
+          path: build-gcc/
+  
+      - name: Fix permissions
+        run: chmod -R u+x build-gcc/
+  
+      - name: Run tests
+        run: |
+          ctest \
+            --test-dir build-gcc \
+            --output-on-failure \
+            --parallel \
+            -L
+
+  # 5. Clang-tidy
+  clang-tidy:
+    name: clang-tidy
+    runs-on: self-hosted
+    needs: build
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang \
+            clang-tidy \
+            cmake \
+            ninja-build \
+            libgtest-dev \
+            libgmock-dev
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: build-dir
+          path: build/
+
+      - name: Run clang-tidy
+        run: |
+          # Recopila todos los .cpp y .hpp de include/ y src/
+          FILES=$(find include/ src/ \
+            \( -name "*.cpp" -o -name "*.hpp" \) \
+            2>/dev/null | sort)
+
+          if [ -z "$FILES" ]; then
+            echo "No source files found in include/ or src/. Skipping."
+            exit 0
+          fi
+
+          echo "Files to analyse:"
+          echo "$FILES"
+
+          # clang-tidy usa compile_commands.json generado en el build
+          clang-tidy \
+            -p build/ \
+            --warnings-as-errors="*" \
+            $FILES

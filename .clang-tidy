@@ -1,0 +1,18 @@
+Checks: >
+    clang-analyzer-*,
+    modernize-*,
+    -modernize-use-trailing-return-type,
+    performance-*,
+    bugprone-*,
+    cppcoreguidelines-*,
+    cert-*,
+    misc-*,
+    readability-*
+
+WarningsAsErrors: '*'
+HeaderFilterRegex: '(src|include)/.*'
+FormatStyle: file
+SystemHeaders: false
+ExtraArgs:
+    - -std=c++20
+    - -Iinclude
